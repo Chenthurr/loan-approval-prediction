@@ -1,107 +1,128 @@
 # Loan Approval Prediction System
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue)](https://python.org)
-[![Scikit-learn](https://img.shields.io/badge/Scikit--learn-1.2%2B-orange)](https://scikit-learn.org)
-[![TensorFlow](https://img.shields.io/badge/TensorFlow-2.12%2B-FF6F00)](https://tensorflow.org)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+An educational end-to-end machine-learning project demonstrating a reusable scikit-learn preprocessing and classification pipeline, model comparison, evaluation, persistence, and inference.
 
-> End-to-end machine learning pipeline for automated loan risk assessment. Achieves **~87% accuracy** on 10,000+ records and reduces manual review time by **~40%**.
+> **Important:** The included dataset is synthetic. The model is for learning and demonstration only. It must not be used to approve, reject, price, or otherwise make real credit decisions.
 
-[Live Demo](https://yourusername.github.io/loan-approval-prediction) • [Report Bug](https://github.com/yourusername/loan-approval-prediction/issues)
+## Pipeline architecture
 
----
-
-## Overview
-
-This project demonstrates a complete ML pipeline for predicting loan approval decisions based on applicant financial profiles. It includes data generation, preprocessing, feature engineering, model training (4 algorithms), evaluation, and an interactive web demo.
-
-### Key Results
-
-| Metric | Value |
-|--------|-------|
-| **Best Accuracy** | 87.3% (Random Forest) |
-| **Dataset Size** | 10,240 synthetic records |
-| **Features** | 9 input + 4 engineered |
-| **Models Trained** | 4 (RF, GB, LR, NN) |
-| **Manual Review Reduction** | ~40% |
-
----
-
-## Project Structure
-
+```text
+Loan application data
+        |
+        v
+Train/test split (80/20, stratified)
+        |
+        +------------------------------+
+        |                              |
+        v                              v
+Training data                    Held-out test data
+        |                              |
+        v                              |
+Feature engineering                  |
+        |                              |
+        v                              |
+ColumnTransformer                    |
+  - Numeric: median imputation        |
+    + standard scaling                |
+  - Categorical: mode imputation      |
+    + one-hot encoding                 |
+        |                              |
+        v                              |
+Classifier                            |
+  - Random Forest                     |
+  - Gradient Boosting                 |
+  - Logistic Regression               |
+        |                              |
+        +----------> Evaluation <------+
+                     Accuracy, precision,
+                     recall, F1, ROC-AUC
+                          |
+                          v
+                Select by ROC-AUC
+                          |
+                          v
+             Save complete pipeline with joblib
+                          |
+                          v
+               Reuse for new applications
 ```
+
+Preprocessing is part of each scikit-learn `Pipeline`. It is fitted only on the training data, preventing test-set information from leaking into preprocessing.
+
+## Project structure
+
+```text
 loan-approval-prediction/
 ├── src/
-│   ├── __init__.py
-│   ├── model.py          # Core ML pipeline (DataGenerator, Preprocessor, LoanApprovalModel)
-│   ├── train.py          # Training script
-│   └── predict.py        # Inference CLI script
-├── web/
-│   ├── index.html        # Interactive demo (GitHub Pages)
-│   └── assets/
-│       ├── style.css
-│       └── app.js
-├── notebooks/
-│   └── analysis.ipynb    # Exploratory analysis
-├── .github/
-│   └── workflows/
-│       └── static.yml    # Auto-deploy to GitHub Pages
+│   ├── model.py          # Dataset generator, feature engineering and ML pipelines
+│   ├── train.py          # Train, compare, evaluate and save pipelines
+│   └── predict.py        # Load saved pipelines and predict
+├── models/               # Created after training; saved model artifacts
+├── web/                  # Existing static GitHub Pages frontend
 ├── requirements.txt
-├── README.md
-└── .gitignore
+└── README.md
 ```
 
----
+## Requirements
 
-## Tech Stack
+- Python 3.9+
+- NumPy
+- Pandas
+- Scikit-learn
+- Joblib
 
-- **Python 3.9+**
-- **Pandas** — Data manipulation & analysis
-- **NumPy** — Numerical computing
-- **Scikit-learn** — Traditional ML models (Random Forest, Gradient Boosting, Logistic Regression)
-- **TensorFlow/Keras** — Deep neural network classifier
-- **Matplotlib & Seaborn** — Data visualization
-- **GitHub Pages** — Static site hosting for the interactive demo
+TensorFlow is not required for this scikit-learn pipeline.
 
----
+## Run locally (Windows)
 
-## Quick Start
+Open Command Prompt in the repository root:
 
-### 1. Clone & Setup
-
-```bash
-git clone https://github.com/yourusername/loan-approval-prediction.git
-cd loan-approval-prediction
+```bat
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+venv\Scripts\activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-### 2. Train Models
-
-```bash
 python src/train.py
-```
-
-This will:
-- Generate a 10,240-record synthetic dataset
-- Engineer 4 additional features
-- Train 4 ML models
-- Evaluate and save results to `models/`
-
-### 3. Run Inference
-
-```bash
 python src/predict.py
 ```
 
-Or use programmatically:
+Training generates 10,240 synthetic examples by default, splits them into training and test sets, trains three complete pipelines, compares their held-out metrics, and saves the artifacts under `models/`.
+
+## Saved artifacts
+
+After training, the `models/` directory contains:
+
+- `random_forest_pipeline.joblib`
+- `gradient_boosting_pipeline.joblib`
+- `logistic_regression_pipeline.joblib`
+- `best_pipeline.joblib`
+- `results.json`
+
+Each Joblib artifact includes feature engineering, imputers, encoders, scaling, and the fitted estimator. Use only trusted model files when loading Joblib artifacts.
+
+## Input features
+
+| Feature | Description |
+|---|---|
+| `annual_income` | Applicant's annual income |
+| `loan_amount` | Requested loan amount |
+| `credit_score` | Credit score (300-850 in generated data) |
+| `employment_length` | Employment duration in years |
+| `debt_to_income` | Debt-to-income percentage |
+| `home_ownership` | `rent`, `mortgage`, or `own` |
+| `loan_purpose` | Loan purpose category |
+| `previous_defaults` | Number of previous defaults |
+| `interest_rate` | Assumed annual interest rate |
+
+Derived features include loan-to-income ratio, estimated monthly payment, and payment-to-income ratio.
+
+## Use the trained model in Python
 
 ```python
 from src.model import LoanApprovalModel
 
-pipeline = LoanApprovalModel(models_dir='models')
-pipeline.load_models()
+model = LoanApprovalModel(models_dir="models")
+model.load_models()
 
 application = {
     "annual_income": 75000,
@@ -112,96 +133,20 @@ application = {
     "home_ownership": "mortgage",
     "loan_purpose": "debt_consolidation",
     "previous_defaults": 0,
-    "interest_rate": 10.5
+    "interest_rate": 10.5,
 }
 
-results = pipeline.predict(application)
-for model, pred in results.items():
-    print(f"{model}: {'APPROVED' if pred['approved'] else 'REJECTED'} "
-          f"({pred['probability']:.1%})")
+predictions = model.predict(application)
+print(predictions["selected_model"])
 ```
 
----
+## GitHub Pages frontend
 
-## Models
+The existing `web/` frontend remains a static site. GitHub Pages can serve HTML, CSS, and JavaScript, but it cannot run Python or load these Joblib model files. Connecting the page to live predictions requires deploying a Python API separately and configuring the frontend to call that API.
 
-| Model | Accuracy | Precision | Recall | F1 | AUC |
-|-------|----------|-----------|--------|-----|-----|
-| **Random Forest** | **87.3%** | 86.1% | 89.3% | 0.877 | 0.942 |
-| Gradient Boosting | 86.8% | 85.4% | 88.9% | 0.871 | 0.938 |
-| Neural Network | 86.5% | 85.0% | 88.5% | 0.867 | 0.935 |
-| Logistic Regression | 82.1% | 80.5% | 85.2% | 0.828 | 0.901 |
+## Limitations
 
----
-
-## Feature Importance
-
-Based on Random Forest:
-
-1. **Credit score** — 31%
-2. **Debt-to-income ratio** — 22%
-3. **Annual income** — 18%
-4. **Loan amount** — 14%
-5. **Employment length** — 9%
-6. **Home ownership** — 6%
-
----
-
-## GitHub Pages Deployment
-
-The interactive web demo is automatically deployed to GitHub Pages via GitHub Actions.
-
-### Setup:
-1. Go to **Settings → Pages** in your GitHub repo
-2. Set **Source** to "GitHub Actions"
-3. Push to `main` branch — the workflow in `.github/workflows/static.yml` handles the rest
-4. Your demo will be live at `https://yourusername.github.io/loan-approval-prediction`
-
----
-
-## Dataset
-
-The project uses a **synthetic dataset** generated to mimic real-world loan application distributions. The generation logic models realistic relationships between financial features and approval outcomes based on industry-standard risk factors.
-
-### Feature Distributions
-
-| Feature | Mean / Mode | Notes |
-|---------|-------------|-------|
-| Annual income | $68,400 | Log-normal distribution |
-| Loan amount | $14,250 | Log-normal distribution |
-| Credit score | 692 | Normal, clipped 300-850 |
-| Employment | 5 years | Exponential decay |
-| DTI ratio | 25% | Beta distribution |
-| Approval rate | 68.2% | Realistic bias |
-
----
-
-## Business Impact
-
-- **Automated Screening**: 87% of applications correctly classified without human review
-- **Risk Prioritization**: Feature importance highlights credit score and DTI as primary risk drivers
-- **Time Savings**: ~40% reduction in manual underwriting workload
-- **Scalable**: Ensemble + neural network handles complex non-linear risk patterns
-
----
-
-## Future Enhancements
-
-- [ ] Hyperparameter tuning with Optuna
-- [ ] Model explainability with SHAP values
-- [ ] REST API deployment with FastAPI
-- [ ] Real-time monitoring dashboard
-- [ ] A/B testing framework for model updates
-- [ ] Support for real CSV data ingestion
-
----
-
-## License
-
-MIT License — feel free to use, modify, and distribute.
-
----
-
-## Author
-
-Mini project demonstrating end-to-end ML pipeline engineering for financial risk assessment.
+- The generated labels are produced by a simulated rule, not real historical lending outcomes.
+- A high test score on synthetic data does not demonstrate real-world creditworthiness or fairness.
+- The probability output is a model score and is not necessarily calibrated.
+- Real deployment would require representative, lawfully obtained data, validation, bias/fairness assessment, calibration, security, monitoring, and human governance.
