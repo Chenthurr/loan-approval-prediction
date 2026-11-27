@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""
-Inference script for single or batch predictions.
-Run: python src/predict.py
-"""
+"""Load saved pipelines and predict a sample loan application.
 
-import sys
-import json
+Run from the repository root:
+    python src/predict.py
+"""
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent))
+import json
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from model import LoanApprovalModel
 
@@ -20,29 +22,31 @@ SAMPLE_APPLICATION = {
     "home_ownership": "mortgage",
     "loan_purpose": "debt_consolidation",
     "previous_defaults": 0,
-    "interest_rate": 10.5
+    "interest_rate": 10.5,
 }
 
+
 def main():
-    print("=" * 60)
-    print("LOAN APPROVAL PREDICTION — INFERENCE")
-    print("=" * 60)
-
-    pipeline = LoanApprovalModel(models_dir='models')
+    pipeline = LoanApprovalModel(models_dir=PROJECT_ROOT / "models")
     pipeline.load_models()
-
-    print("\nSample Application:")
-    print(json.dumps(SAMPLE_APPLICATION, indent=2))
-
     results = pipeline.predict(SAMPLE_APPLICATION)
 
-    print("\n--- Prediction Results ---")
+    print("Sample application:")
+    print(json.dumps(SAMPLE_APPLICATION, indent=2))
+    print("\nPrediction results:")
     for model_name, result in results.items():
-        status = "APPROVED" if result['approved'] else "REJECTED"
-        print(f"{model_name.replace('_', ' ').title():20s}: {status:10s} "
-              f"(prob: {result['probability']:.2%}, confidence: {result['confidence']:.2%})")
+        status = "APPROVED" if result["approved"] else "NOT APPROVED"
+        print(
+            f"{model_name:22s}: {status:14s} "
+            f"(estimated probability: {result['probability']:.1%}, "
+            f"confidence: {result['confidence']:.1%})"
+        )
 
-    print("\n" + "=" * 60)
+    print(
+        "\nNote: This is an educational demonstration trained on synthetic data, "
+        "not a real lending decision."
+    )
+
 
 if __name__ == "__main__":
     main()
