@@ -1,40 +1,33 @@
 #!/usr/bin/env python3
-"""
-Training script for Loan Approval Prediction model.
-Run: python src/train.py
-"""
+"""Train and compare the loan approval preprocessing/model pipelines.
 
-import sys
+Run from the repository root:
+    python src/train.py
+"""
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent))
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from model import LoanApprovalModel
 
+
 def main():
-    print("=" * 60)
-    print("LOAN APPROVAL PREDICTION — MODEL TRAINING")
-    print("=" * 60)
+    print("=" * 68)
+    print("LOAN APPROVAL PREDICTION - END-TO-END ML PIPELINE")
+    print("=" * 68)
 
-    pipeline = LoanApprovalModel(models_dir='models')
-
-    # Load / generate data
+    pipeline = LoanApprovalModel(models_dir=PROJECT_ROOT / "models")
     pipeline.load_data(n_samples=10240)
-
-    # Preprocess
     pipeline.preprocess(test_size=0.2)
-
-    # Train all models
     pipeline.train_all()
-
-    # Evaluate
     pipeline.evaluate()
-
-    # Save
     pipeline.save_models()
 
-    print("\n" + "=" * 60)
-    print("Training complete! Models saved to ./models/")
-    print("=" * 60)
+    print("\nTraining completed.")
+    print("Next: python src/predict.py")
+
 
 if __name__ == "__main__":
     main()
