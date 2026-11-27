@@ -18,41 +18,23 @@ from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
+    accuracy_score, f1_score, precision_score, recall_score, roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 RANDOM_STATE = 42
-
 NUMERIC_FEATURES = [
-    "annual_income",
-    "loan_amount",
-    "credit_score",
-    "employment_length",
-    "debt_to_income",
-    "previous_defaults",
-    "interest_rate",
-    "loan_to_income_ratio",
-    "monthly_payment",
-    "payment_to_income",
+    "annual_income", "loan_amount", "credit_score", "employment_length",
+    "debt_to_income", "previous_defaults", "interest_rate",
+    "loan_to_income_ratio", "monthly_payment", "payment_to_income",
 ]
 CATEGORICAL_FEATURES = ["home_ownership", "loan_purpose"]
 INPUT_FEATURES = [
-    "annual_income",
-    "loan_amount",
-    "credit_score",
-    "employment_length",
-    "debt_to_income",
-    "home_ownership",
-    "loan_purpose",
-    "previous_defaults",
-    "interest_rate",
+    "annual_income", "loan_amount", "credit_score", "employment_length",
+    "debt_to_income", "home_ownership", "loan_purpose",
+    "previous_defaults", "interest_rate",
 ]
 
 
@@ -176,10 +158,7 @@ class LoanApprovalModel:
             raise ValueError(f"Dataset is missing required columns: {sorted(missing)}")
         self.df = self.df.dropna(subset=["loan_approved"]).copy()
         self.df["loan_approved"] = self.df["loan_approved"].astype(int)
-        print(
-            f"Loaded {len(self.df):,} records | "
-            f"Approval rate: {self.df['loan_approved'].mean():.1%}"
-        )
+        print(f"Loaded {len(self.df):,} records | Approval rate: {self.df['loan_approved'].mean():.1%}")
         return self
 
     def preprocess(self, test_size=0.2):
@@ -228,16 +207,13 @@ class LoanApprovalModel:
                 "f1": float(f1_score(self.y_test, predictions, zero_division=0)),
                 "roc_auc": float(roc_auc_score(self.y_test, probabilities)),
             }
-        self.best_model_name = max(
-            self.results, key=lambda name: self.results[name]["roc_auc"]
-        )
+        self.best_model_name = max(self.results, key=lambda name: self.results[name]["roc_auc"])
         self.best_pipeline = self.models[self.best_model_name]
         print("\nModel comparison (held-out test set):")
         for name, metrics in self.results.items():
             print(
                 f"{name:22s} accuracy={metrics['accuracy']:.3f} "
-                f"precision={metrics['precision']:.3f} "
-                f"recall={metrics['recall']:.3f} "
+                f"precision={metrics['precision']:.3f} recall={metrics['recall']:.3f} "
                 f"F1={metrics['f1']:.3f} AUC={metrics['roc_auc']:.3f}"
             )
         print(f"Selected model by ROC-AUC: {self.best_model_name}")
@@ -256,15 +232,15 @@ class LoanApprovalModel:
             "dataset": "synthetic" if self.df is not None else "unknown",
             "warning": "Demonstration model trained on synthetic data; not for real credit decisions.",
         }
-        (self.models_dir / "results.json").write_text(
-            json.dumps(summary, indent=2), encoding="utf-8"
-        )
+        (self.models_dir / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(f"\nSaved complete pipelines and metrics to: {self.models_dir}")
         return self
 
     def load_models(self):
         self.models = {}
         for path in self.models_dir.glob("*_pipeline.joblib"):
+            if path.name == "best_pipeline.joblib":
+                continue
             name = path.name.removesuffix("_pipeline.joblib")
             self.models[name] = joblib.load(path)
         best_path = self.models_dir / "best_pipeline.joblib"
