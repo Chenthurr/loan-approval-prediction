@@ -1,294 +1,312 @@
 """
-Loan Approval Prediction — Core ML Pipeline
-Author: Mini Project
-Tech: Python, Pandas, NumPy, Scikit-learn, TensorFlow
-"""
+End-to-end loan approval ML pipeline.
 
-import pandas as pd
-import numpy as np
-import pickle
+Preprocessing is fitted only on the training split through a single
+scikit-learn Pipeline, preventing preprocessing leakage.
+"""
+from __future__ import annotations
+
 import json
 from pathlib import Path
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    accuracy_score, precision_score, recall_score, f1_score,
-    confusion_matrix, classification_report, roc_auc_score, roc_curve
+    accuracy_score,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
 )
-import tensorflow as tf
-from tensorflow import keras
-from tensorflow.keras import layers
-import warnings
-warnings.filterwarnings('ignore')
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 RANDOM_STATE = 42
-np.random.seed(RANDOM_STATE)
-tf.random.set_seed(RANDOM_STATE)
+
+NUMERIC_FEATURES = [
+    "annual_income",
+    "loan_amount",
+    "credit_score",
+    "employment_length",
+    "debt_to_income",
+    "previous_defaults",
+    "interest_rate",
+    "loan_to_income_ratio",
+    "monthly_payment",
+    "payment_to_income",
+]
+CATEGORICAL_FEATURES = ["home_ownership", "loan_purpose"]
+INPUT_FEATURES = [
+    "annual_income",
+    "loan_amount",
+    "credit_score",
+    "employment_length",
+    "debt_to_income",
+    "home_ownership",
+    "loan_purpose",
+    "previous_defaults",
+    "interest_rate",
+]
 
 
 class DataGenerator:
-    """Generate synthetic loan dataset mimicking real-world distributions."""
+    """Create a reproducible synthetic dataset for demonstration/testing."""
 
     @staticmethod
-    def generate(n_samples=10240, save_path=None):
-        np.random.seed(RANDOM_STATE)
-
+    def generate(n_samples: int = 10240, save_path=None) -> pd.DataFrame:
+        rng = np.random.default_rng(RANDOM_STATE)
         data = {
-            'annual_income': np.random.lognormal(mean=11.1, sigma=0.4, size=n_samples).astype(int),
-            'loan_amount': np.random.lognormal(mean=9.5, sigma=0.5, size=n_samples).astype(int),
-            'credit_score': np.clip(np.random.normal(692, 65, n_samples), 300, 850).astype(int),
-            'employment_length': np.random.choice(
-                range(0, 31), size=n_samples,
-                p=np.exp(-np.arange(31)/8) / np.sum(np.exp(-np.arange(31)/8))
+            "annual_income": rng.lognormal(11.1, 0.4, n_samples).astype(int),
+            "loan_amount": rng.lognormal(9.5, 0.5, n_samples).astype(int),
+            "credit_score": np.clip(rng.normal(692, 65, n_samples), 300, 850).astype(int),
+            "employment_length": rng.choice(
+                np.arange(31), size=n_samples,
+                p=np.exp(-np.arange(31) / 8) / np.exp(-np.arange(31) / 8).sum(),
             ),
-            'debt_to_income': np.clip(np.random.beta(2, 5, n_samples) * 80, 0, 60).round(2),
-            'home_ownership': np.random.choice(
-                ['rent', 'mortgage', 'own'], size=n_samples, p=[0.35, 0.50, 0.15]
+            "debt_to_income": np.clip(rng.beta(2, 5, n_samples) * 80, 0, 60).round(2),
+            "home_ownership": rng.choice(
+                ["rent", "mortgage", "own"], size=n_samples, p=[0.35, 0.50, 0.15]
             ),
-            'loan_purpose': np.random.choice(
-                ['debt_consolidation', 'home_improvement', 'medical', 'education', 'business', 'other'],
-                size=n_samples, p=[0.42, 0.18, 0.14, 0.12, 0.09, 0.05]
+            "loan_purpose": rng.choice(
+                ["debt_consolidation", "home_improvement", "medical",
+                 "education", "business", "other"],
+                size=n_samples, p=[0.42, 0.18, 0.14, 0.12, 0.09, 0.05],
             ),
-            'previous_defaults': np.random.choice([0, 1, 2], size=n_samples, p=[0.75, 0.18, 0.07]),
-            'interest_rate': np.clip(np.random.normal(12.5, 4.2, n_samples), 3.0, 30.0).round(2)
+            "previous_defaults": rng.choice([0, 1, 2], size=n_samples, p=[0.75, 0.18, 0.07]),
+            "interest_rate": np.clip(rng.normal(12.5, 4.2, n_samples), 3, 30).round(2),
         }
-
         df = pd.DataFrame(data)
-
-        # Realistic approval logic
         risk_score = (
-            (df['credit_score'] - 600) / 500 * 35 +
-            (df['annual_income'] - 50000) / 100000 * 20 -
-            (df['loan_amount'] - 15000) / 50000 * 15 -
-            (df['debt_to_income'] - 20) / 60 * 20 +
-            (df['employment_length'] / 30) * 8 +
-            df['home_ownership'].map({'rent': 0, 'mortgage': 3, 'own': 5}) -
-            df['previous_defaults'] * 12 +
-            df['loan_purpose'].map({
-                'debt_consolidation': 2, 'home_improvement': 3,
-                'medical': 1, 'education': 2, 'business': -2, 'other': 0
+            (df["credit_score"] - 600) / 500 * 35
+            + (df["annual_income"] - 50000) / 100000 * 20
+            - (df["loan_amount"] - 15000) / 50000 * 15
+            - (df["debt_to_income"] - 20) / 60 * 20
+            + (df["employment_length"] / 30) * 8
+            + df["home_ownership"].map({"rent": 0, "mortgage": 3, "own": 5})
+            - df["previous_defaults"] * 12
+            + df["loan_purpose"].map({
+                "debt_consolidation": 2, "home_improvement": 3, "medical": 1,
+                "education": 2, "business": -2, "other": 0,
             })
         )
-        risk_score += np.random.normal(0, 5, n_samples)
-        df['loan_approved'] = (risk_score > 5).astype(int)
-
+        risk_score += rng.normal(0, 5, n_samples)
+        df["loan_approved"] = (risk_score > 5).astype(int)
         if save_path:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(save_path, index=False)
-            print(f"Dataset saved to {save_path}")
-
         return df
 
 
-class Preprocessor:
-    """Data preprocessing pipeline with feature engineering."""
+class FeatureEngineer(BaseEstimator, TransformerMixin):
+    """Add derived financial ratios while retaining raw input columns."""
 
-    def __init__(self):
-        self.label_encoders = {}
-        self.scaler = StandardScaler()
-        self.feature_names = None
-        self.is_fitted = False
+    def fit(self, X, y=None):
+        return self
 
-    def fit_transform(self, df):
-        df = df.copy()
+    def transform(self, X):
+        frame = pd.DataFrame(X).copy()
+        income = pd.to_numeric(frame["annual_income"], errors="coerce").clip(lower=1)
+        amount = pd.to_numeric(frame["loan_amount"], errors="coerce").clip(lower=0)
+        rate = pd.to_numeric(frame["interest_rate"], errors="coerce").clip(lower=0, upper=100)
+        monthly_rate = rate / 1200
+        months = 60
+        factor = (1 + monthly_rate) ** months
+        payment = np.where(
+            monthly_rate > 0,
+            amount * monthly_rate * factor / (factor - 1),
+            amount / months,
+        )
+        frame["loan_to_income_ratio"] = amount / income
+        frame["monthly_payment"] = payment
+        frame["payment_to_income"] = payment / (income / 12)
+        return frame
 
-        for col in ['home_ownership', 'loan_purpose']:
-            le = LabelEncoder()
-            df[col] = le.fit_transform(df[col])
-            self.label_encoders[col] = le
 
-        # Feature engineering
-        df['loan_to_income_ratio'] = df['loan_amount'] / df['annual_income']
-        df['credit_tier'] = pd.cut(df['credit_score'], bins=[0, 580, 670, 740, 850],
-                                    labels=[0, 1, 2, 3]).astype(int)
-        df['monthly_payment'] = df['loan_amount'] * (df['interest_rate']/1200) *                                 (1 + df['interest_rate']/1200)**60 /                                 ((1 + df['interest_rate']/1200)**60 - 1)
-        df['payment_to_income'] = df['monthly_payment'] / (df['annual_income'] / 12)
+def build_preprocessor() -> ColumnTransformer:
+    numeric = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler", StandardScaler()),
+    ])
+    categorical = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+    ])
+    return ColumnTransformer([
+        ("numeric", numeric, NUMERIC_FEATURES),
+        ("categorical", categorical, CATEGORICAL_FEATURES),
+    ])
 
-        self.feature_names = [c for c in df.columns if c != 'loan_approved']
-        X = df[self.feature_names]
-        y = df['loan_approved']
-        X_scaled = self.scaler.fit_transform(X)
-        self.is_fitted = True
 
-        return X_scaled, y.values
-
-    def transform(self, df):
-        if not self.is_fitted:
-            raise ValueError("Preprocessor must be fitted before transform")
-        df = df.copy()
-        for col, le in self.label_encoders.items():
-            df[col] = le.transform(df[col])
-        df['loan_to_income_ratio'] = df['loan_amount'] / df['annual_income']
-        df['credit_tier'] = pd.cut(df['credit_score'], bins=[0, 580, 670, 740, 850],
-                                    labels=[0, 1, 2, 3]).astype(int)
-        df['monthly_payment'] = df['loan_amount'] * (df['interest_rate']/1200) *                                 (1 + df['interest_rate']/1200)**60 /                                 ((1 + df['interest_rate']/1200)**60 - 1)
-        df['payment_to_income'] = df['monthly_payment'] / (df['annual_income'] / 12)
-        return self.scaler.transform(df[self.feature_names])
-
-    def save(self, path):
-        with open(path, 'wb') as f:
-            pickle.dump({'encoders': self.label_encoders, 'scaler': self.scaler,
-                         'features': self.feature_names, 'fitted': self.is_fitted}, f)
-
-    @classmethod
-    def load(cls, path):
-        inst = cls()
-        with open(path, 'rb') as f:
-            data = pickle.load(f)
-        inst.label_encoders = data['encoders']
-        inst.scaler = data['scaler']
-        inst.feature_names = data['features']
-        inst.is_fitted = data['fitted']
-        return inst
+def build_model_pipeline(estimator) -> Pipeline:
+    return Pipeline([
+        ("feature_engineering", FeatureEngineer()),
+        ("preprocessing", build_preprocessor()),
+        ("classifier", estimator),
+    ])
 
 
 class LoanApprovalModel:
-    """End-to-end loan approval prediction system."""
+    """Train, evaluate, persist, and serve complete preprocessing/model pipelines."""
 
-    def __init__(self, models_dir='models'):
+    def __init__(self, models_dir="models"):
+        project_root = Path(__file__).resolve().parent.parent
+        requested = Path(models_dir)
+        self.models_dir = requested if requested.is_absolute() else project_root / requested
+        self.models_dir.mkdir(parents=True, exist_ok=True)
         self.models = {}
         self.results = {}
-        self.preprocessor = Preprocessor()
-        self.models_dir = Path(models_dir)
-        self.models_dir.mkdir(exist_ok=True)
-        self.history = None
+        self.best_model_name = None
+        self.best_pipeline = None
+        self.df = None
 
     def load_data(self, csv_path=None, n_samples=10240):
         if csv_path and Path(csv_path).exists():
             self.df = pd.read_csv(csv_path)
         else:
-            self.df = DataGenerator.generate(n_samples)
-        print(f"Loaded {len(self.df)} records | Approval rate: {self.df['loan_approved'].mean()*100:.1f}%")
+            self.df = DataGenerator.generate(n_samples=n_samples)
+        missing = set(INPUT_FEATURES + ["loan_approved"]) - set(self.df.columns)
+        if missing:
+            raise ValueError(f"Dataset is missing required columns: {sorted(missing)}")
+        self.df = self.df.dropna(subset=["loan_approved"]).copy()
+        self.df["loan_approved"] = self.df["loan_approved"].astype(int)
+        print(
+            f"Loaded {len(self.df):,} records | "
+            f"Approval rate: {self.df['loan_approved'].mean():.1%}"
+        )
         return self
 
     def preprocess(self, test_size=0.2):
-        X, y = self.preprocessor.fit_transform(self.df)
+        if self.df is None:
+            raise RuntimeError("Call load_data() before preprocess().")
+        X = self.df[INPUT_FEATURES].copy()
+        y = self.df["loan_approved"].copy()
         self.X_train, self.X_test, self.y_train, self.y_test = train_test_split(
             X, y, test_size=test_size, random_state=RANDOM_STATE, stratify=y
         )
-        print(f"Train: {len(self.X_train)} | Test: {len(self.X_test)}")
+        print(f"Training rows: {len(self.X_train):,} | Test rows: {len(self.X_test):,}")
+        print("Preprocessing will be fitted inside each model using training data only.")
         return self
 
     def train_all(self):
-        print("\n--- Training Models ---")
-
-        # Random Forest
-        print("[1/4] Random Forest...")
-        rf = RandomForestClassifier(n_estimators=200, max_depth=15,
-                                     min_samples_split=5, random_state=RANDOM_STATE, n_jobs=-1)
-        rf.fit(self.X_train, self.y_train)
-        self.models['random_forest'] = rf
-
-        # Gradient Boosting
-        print("[2/4] Gradient Boosting...")
-        gb = GradientBoostingClassifier(n_estimators=150, max_depth=5,
-                                         learning_rate=0.1, random_state=RANDOM_STATE)
-        gb.fit(self.X_train, self.y_train)
-        self.models['gradient_boosting'] = gb
-
-        # Logistic Regression
-        print("[3/4] Logistic Regression...")
-        lr = LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)
-        lr.fit(self.X_train, self.y_train)
-        self.models['logistic_regression'] = lr
-
-        # Neural Network
-        print("[4/4] Neural Network (TensorFlow)...")
-        model = keras.Sequential([
-            layers.Dense(128, activation='relu', input_shape=(self.X_train.shape[1],)),
-            layers.BatchNormalization(),
-            layers.Dropout(0.3),
-            layers.Dense(64, activation='relu'),
-            layers.BatchNormalization(),
-            layers.Dropout(0.2),
-            layers.Dense(32, activation='relu'),
-            layers.Dense(1, activation='sigmoid')
-        ])
-        model.compile(optimizer=keras.optimizers.Adam(0.001),
-                      loss='binary_crossentropy',
-                      metrics=['accuracy', keras.metrics.AUC(name='auc')])
-        early = keras.callbacks.EarlyStopping(monitor='val_loss', patience=10,
-                                               restore_best_weights=True)
-        hist = model.fit(self.X_train, self.y_train, validation_split=0.2,
-                         epochs=100, batch_size=256, callbacks=[early], verbose=0)
-        self.models['neural_network'] = model
-        self.history = hist.history
-        print(f"      Trained for {len(hist.history['loss'])} epochs")
-
+        candidates = {
+            "random_forest": RandomForestClassifier(
+                n_estimators=250, max_depth=15, min_samples_split=5,
+                class_weight="balanced", random_state=RANDOM_STATE, n_jobs=-1,
+            ),
+            "gradient_boosting": GradientBoostingClassifier(
+                n_estimators=150, max_depth=3, learning_rate=0.08,
+                random_state=RANDOM_STATE,
+            ),
+            "logistic_regression": LogisticRegression(
+                max_iter=1500, class_weight="balanced", random_state=RANDOM_STATE,
+            ),
+        }
+        for name, estimator in candidates.items():
+            print(f"Training {name.replace('_', ' ').title()}...")
+            pipeline = build_model_pipeline(estimator)
+            pipeline.fit(self.X_train, self.y_train)
+            self.models[name] = pipeline
         return self
 
     def evaluate(self):
-        print("\n--- Evaluation Results ---")
-        for name, model in self.models.items():
-            if name == 'neural_network':
-                prob = model.predict(self.X_test, verbose=0).flatten()
-                pred = (prob > 0.5).astype(int)
-            else:
-                pred = model.predict(self.X_test)
-                prob = model.predict_proba(self.X_test)[:, 1]
-
+        if not self.models:
+            raise RuntimeError("Train the models before evaluation.")
+        for name, pipeline in self.models.items():
+            predictions = pipeline.predict(self.X_test)
+            probabilities = pipeline.predict_proba(self.X_test)[:, 1]
             self.results[name] = {
-                'accuracy': accuracy_score(self.y_test, pred),
-                'precision': precision_score(self.y_test, pred),
-                'recall': recall_score(self.y_test, pred),
-                'f1': f1_score(self.y_test, pred),
-                'auc': roc_auc_score(self.y_test, prob),
-                'predictions': pred.tolist(),
-                'probabilities': prob.tolist()
+                "accuracy": float(accuracy_score(self.y_test, predictions)),
+                "precision": float(precision_score(self.y_test, predictions, zero_division=0)),
+                "recall": float(recall_score(self.y_test, predictions, zero_division=0)),
+                "f1": float(f1_score(self.y_test, predictions, zero_division=0)),
+                "roc_auc": float(roc_auc_score(self.y_test, probabilities)),
             }
-
-            print(f"\n{name.replace('_', ' ').title()}:")
-            print(f"  Accuracy:  {self.results[name]['accuracy']:.4f}")
-            print(f"  Precision: {self.results[name]['precision']:.4f}")
-            print(f"  Recall:    {self.results[name]['recall']:.4f}")
-            print(f"  F1-Score:  {self.results[name]['f1']:.4f}")
-            print(f"  AUC-ROC:   {self.results[name]['auc']:.4f}")
-
-        best = max(self.results, key=lambda k: self.results[k]['accuracy'])
-        print(f"\nBest Model: {best.replace('_', ' ').title()} "
-              f"({self.results[best]['accuracy']*100:.1f}% accuracy)")
+        self.best_model_name = max(
+            self.results, key=lambda name: self.results[name]["roc_auc"]
+        )
+        self.best_pipeline = self.models[self.best_model_name]
+        print("\nModel comparison (held-out test set):")
+        for name, metrics in self.results.items():
+            print(
+                f"{name:22s} accuracy={metrics['accuracy']:.3f} "
+                f"precision={metrics['precision']:.3f} "
+                f"recall={metrics['recall']:.3f} "
+                f"F1={metrics['f1']:.3f} AUC={metrics['roc_auc']:.3f}"
+            )
+        print(f"Selected model by ROC-AUC: {self.best_model_name}")
         return self
 
     def save_models(self):
-        for name, model in self.models.items():
-            if name == 'neural_network':
-                model.save(self.models_dir / f'{name}.keras')
-            else:
-                with open(self.models_dir / f'{name}.pkl', 'wb') as f:
-                    pickle.dump(model, f)
-        self.preprocessor.save(self.models_dir / 'preprocessor.pkl')
-        with open(self.models_dir / 'results.json', 'w') as f:
-            json.dump({k: {sk: sv for sk, sv in v.items() if sk not in ['predictions', 'probabilities']}
-                       for k, v in self.results.items()}, f, indent=2)
-        print(f"\nModels saved to {self.models_dir}/")
+        if not self.models or not self.results:
+            raise RuntimeError("Train and evaluate before saving.")
+        for name, pipeline in self.models.items():
+            joblib.dump(pipeline, self.models_dir / f"{name}_pipeline.joblib")
+        joblib.dump(self.best_pipeline, self.models_dir / "best_pipeline.joblib")
+        summary = {
+            "selection_metric": "roc_auc",
+            "best_model": self.best_model_name,
+            "models": self.results,
+            "dataset": "synthetic" if self.df is not None else "unknown",
+            "warning": "Demonstration model trained on synthetic data; not for real credit decisions.",
+        }
+        (self.models_dir / "results.json").write_text(
+            json.dumps(summary, indent=2), encoding="utf-8"
+        )
+        print(f"\nSaved complete pipelines and metrics to: {self.models_dir}")
         return self
 
     def load_models(self):
-        for name in ['random_forest', 'gradient_boosting', 'logistic_regression']:
-            path = self.models_dir / f'{name}.pkl'
-            if path.exists():
-                with open(path, 'rb') as f:
-                    self.models[name] = pickle.load(f)
-        nn_path = self.models_dir / 'neural_network.keras'
-        if nn_path.exists():
-            self.models['neural_network'] = keras.models.load_model(nn_path)
-        self.preprocessor = Preprocessor.load(self.models_dir / 'preprocessor.pkl')
-        print("Models loaded successfully")
+        self.models = {}
+        for path in self.models_dir.glob("*_pipeline.joblib"):
+            name = path.name.removesuffix("_pipeline.joblib")
+            self.models[name] = joblib.load(path)
+        best_path = self.models_dir / "best_pipeline.joblib"
+        if best_path.exists():
+            self.best_pipeline = joblib.load(best_path)
+        if not self.models:
+            raise FileNotFoundError(
+                f"No trained pipelines found in {self.models_dir}. Run python src/train.py first."
+            )
+        if self.best_pipeline is None:
+            self.best_model_name = next(iter(self.models))
+            self.best_pipeline = self.models[self.best_model_name]
+        else:
+            try:
+                summary = json.loads((self.models_dir / "results.json").read_text(encoding="utf-8"))
+                self.best_model_name = summary.get("best_model")
+            except (OSError, json.JSONDecodeError):
+                self.best_model_name = "best_pipeline"
+        print(f"Loaded {len(self.models)} model pipelines.")
         return self
 
     def predict(self, input_dict):
-        df = pd.DataFrame([input_dict])
-        X = self.preprocessor.transform(df)
-        out = {}
-        for name, model in self.models.items():
-            if name == 'neural_network':
-                prob = float(model.predict(X, verbose=0)[0][0])
-            else:
-                prob = float(model.predict_proba(X)[0][1])
-            out[name] = {
-                'approved': prob > 0.5,
-                'probability': round(prob, 4),
-                'confidence': round(max(prob, 1 - prob), 4)
+        if not self.models and self.best_pipeline is None:
+            raise RuntimeError("Load trained models before predicting.")
+        missing = set(INPUT_FEATURES) - set(input_dict)
+        if missing:
+            raise ValueError(f"Application is missing fields: {sorted(missing)}")
+        row = pd.DataFrame([{key: input_dict[key] for key in INPUT_FEATURES}])
+        results = {}
+        for name, pipeline in self.models.items():
+            probability = float(pipeline.predict_proba(row)[0, 1])
+            results[name] = {
+                "approved": probability >= 0.5,
+                "probability": round(probability, 4),
+                "confidence": round(max(probability, 1 - probability), 4),
             }
-        return out
+        if self.best_pipeline is not None:
+            probability = float(self.best_pipeline.predict_proba(row)[0, 1])
+            results["selected_model"] = {
+                "approved": probability >= 0.5,
+                "probability": round(probability, 4),
+                "confidence": round(max(probability, 1 - probability), 4),
+                "model_name": self.best_model_name,
+            }
+        return results
