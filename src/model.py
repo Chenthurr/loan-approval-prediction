@@ -157,7 +157,14 @@ class LoanApprovalModel:
         if missing:
             raise ValueError(f"Dataset is missing required columns: {sorted(missing)}")
         self.df = self.df.dropna(subset=["loan_approved"]).copy()
-        self.df["loan_approved"] = self.df["loan_approved"].astype(int)
+        if self.df.empty:
+            raise ValueError("Dataset contains no rows with a loan_approved target.")
+        numeric_target = pd.to_numeric(self.df["loan_approved"], errors="coerce")
+        if numeric_target.isna().any() or not numeric_target.isin([0, 1]).all():
+            raise ValueError("loan_approved must contain only binary labels 0 and 1.")
+        self.df["loan_approved"] = numeric_target.astype(int)
+        if self.df["loan_approved"].nunique() != 2:
+            raise ValueError("Dataset must contain both loan_approved classes (0 and 1).")
         print(f"Loaded {len(self.df):,} records | Approval rate: {self.df['loan_approved'].mean():.1%}")
         return self
 
